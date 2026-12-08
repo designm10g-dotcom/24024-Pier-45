@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Seating Bank Configurator</title>
+<meta name="claude:search" content="A parametric theatre seating bank generator. Set rows, row spacing, seat width, aisles, curved or straight rows and stagger, and it draws the plan, works out a sightline rake from a C-value, checks row clear width and exports seat coordinates as CSV or a Rhino Python script. Like an auditorium seating layout tool or a riser and rake calculator.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a stage manager's working drawing — exact, calm, quick to read
+   IDEA: a seating plan off the drafting table, live
+   PICTURE: the house plan itself, seats in red facing the stage
+   COLOUR and TYPE: house-seat red, black stage, warm paper; Barlow Condensed + Inter
+   LAYOUT: controls column left, big plan right; section and schedule below */
+:root{color-scheme:light dark;--bg:light-dark(#f6f3ee,#121112);--panel:light-dark(#fff,#1c1a1c);--ink:light-dark(#151314,#efeae4);--mute:light-dark(#6b6561,#a59e98);--line:light-dark(#ddd6cd,#332f31);--seat:light-dark(#b3122b,#e0485c);--stage:light-dark(#151314,#000);--warn:light-dark(#a15c00,#f0a640)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Barlow Condensed",Inter,sans-serif;font-weight:600;line-height:1.05;margin:0;text-wrap:balance}
+h1{font-size:clamp(32px,4.4vw,46px)}h2{font-size:26px;margin-bottom:10px}
+.band{padding:clamp(20px,3vw,40px) max(4vw,16px)}
+pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}
+button,select,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--seat);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.top{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:end;justify-content:space-between;padding-bottom:0}
+.top p{margin:6px 0 0;color:var(--mute);max-width:60ch}
+.stats{display:flex;gap:22px;flex-wrap:wrap}
+.stat b{display:block;font:600 34px/1 "Barlow Condensed",sans-serif;color:var(--seat);font-variant-numeric:tabular-nums}
+.stat span{font-size:13px;color:var(--mute)}
+.main{display:grid;grid-template-columns:300px minmax(0,1fr);gap:20px;align-items:start}
+@media(max-width:860px){.main{grid-template-columns:minmax(0,1fr)}.plan{order:-1}}
+.ctl{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+.ctl fieldset{border:0;padding:0;margin:0 0 14px}
+.ctl legend{font:600 18px "Barlow Condensed",sans-serif;margin-bottom:6px}
+.f{display:grid;grid-template-columns:1fr 92px;align-items:center;gap:8px;margin:5px 0}
+.f label{font-size:14px}
+.f input,.f select{width:100%;min-height:38px;font-size:16px;padding:4px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);text-align:right}
+.f select{text-align:left}
+.chk{display:flex;gap:8px;align-items:center;min-height:36px;font-size:14px}
+.chk input{width:20px;height:20px;accent-color:var(--seat)}
+.presets{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}
+.btn{min-height:40px;padding:6px 12px;border-radius:6px;border:1px solid var(--line);background:var(--bg);cursor:pointer;font-size:14px}
+.btn:hover{border-color:var(--seat)}
+.btn.pri{background:var(--seat);color:#fff;border-color:var(--seat)}
+.plan{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px}
+.plan svg{display:block;width:100%;height:clamp(340px,62vh,640px)}
+.warn{color:var(--warn);font-size:14px;margin:8px 4px 0}
+.warn:empty{display:none}
+</style>
+<header class="band top">
+  <div>
+    <h1>Seating bank configurator</h1>
+    <p>Rows, aisles and rake worked out in code from your parameters. Dimensions are in inches unless marked ft. Focal point is centre stage at the stage's front edge.</p>
+  </div>
+  <div class="stats" id="stats"></div>
+</header>
+<section class="band main">
+  <form class="ctl" id="ctl" autocomplete="off">
+    <div class="presets" id="presets"></div>
+    <fieldset><legend>Rows</legend>
+      <div class="f"><label for="mode">Row shape</label><select id="mode"><option value="curved">Curved</option><option value="straight">Straight</option></select></div>
+      <div class="f"><label for="rows">Number of rows</label><input id="rows" type="number" min="1" max="60" step="1"></div>
+      <div class="f"><label for="d0">First row to focal point (ft)</label><input id="d0" type="number" min="3" step="0.5"></div>
+      <div class="f"><label for="spacing">Row spacing, back to back</label><input id="spacing" type="number" min="28" step="0.5"></div>
+      <div class="f" id="wAngle"><label for="angle">Included angle (°)</label><input id="angle" type="number" min="10" max="180" step="1"></div>
+      <div class="f" id="wCoff"><label for="coff">Centre of curve behind focal pt (ft)</label><input id="coff" type="number" min="0" step="1"></div>
+      <div class="f" id="wWidth"><label for="width">Bank width (ft)</label><input id="width" type="number" min="6" step="0.5"></div>
+    </fieldset>
+    <fieldset><legend>Seats and aisles</legend>
+      <div class="f"><label for="seatW">Seat width, c to c</label><input id="seatW" type="number" min="18" step="0.5"></div>
+      <div class="f"><label for="chair">Chair depth, seat raised</label><input id="chair" type="number" min="12" step="0.5"></div>
+      <div class="f"><label for="sections">Seating sections</label><input id="sections" type="number" min="1" max="8" step="1"></div>
+      <div class="f"><label for="aisle">Aisle width</label><input id="aisle" type="number" min="0" step="1"></div>
+      <label class="chk"><input type="checkbox" id="side"> Side aisles at both ends</label>
+      <label class="chk"><input type="checkbox" id="stagger"> Stagger alternate rows</label>
+    </fieldset>
+    <fieldset><legend>Sightlines</legend>
+      <div class="f"><label for="eye">Seated eye height</label><input id="eye" type="number" step="0.5"></div>
+      <div class="f"><label for="stageH">Stage height above row A floor</label><input id="stageH" type="number" step="0.5"></div>
+      <div class="f"><label for="C">C-value</label><input id="C" type="number" min="0" step="0.25"></div>
+      <div class="f"><label for="inc">Round risers up to</label><input id="inc" type="number" min="0.125" step="0.125"></div>
+    </fieldset>
+  </form>
+  <div class="plan">
+    <svg id="planSvg" role="img" aria-label="Seating plan"></svg>
+    <p class="warn" id="warn"></p>
+  </div>
+</section>
+
+<style>
+.sec svg{display:block;width:100%;height:260px;background:var(--panel);border:1px solid var(--line);border-radius:10px}
+.note{color:var(--mute);font-size:13px;margin:8px 0 0}
+</style>
+<section class="band sec" style="padding-top:0">
+  <h2>Section through the centre aisle</h2>
+  <svg id="secSvg" role="img" aria-label="Section with sightlines"></svg>
+  <p class="note">Each row's riser is worked out with the C-value formula, R<sub>n+1</sub> = D<sub>n+1</sub>/D<sub>n</sub> × (R<sub>n</sub> + C). R is eye height above the focal point and D is horizontal distance from it. Each riser is rounded up, so no row falls below your C-value.</p>
+</section>
+
+<style>
+table{border-collapse:collapse;width:100%;font-size:14px;background:var(--panel)}
+th,td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+th{font-weight:600;color:var(--mute);font-size:13px}
+th:first-child,td:first-child{text-align:left}
+td.bad{color:var(--warn);font-weight:600}
+</style>
+<section class="band" style="padding-top:0">
+  <h2>Row schedule</h2>
+  <div class="scroll"><table class="stack"><thead><tr><th>Row</th><th>Dist. to focal</th><th>Floor elev.</th><th>Riser</th><th>Seats</th><th>Largest section</th><th>Actual C</th><th>Clear width / req.</th></tr></thead><tbody id="tbody"></tbody></table></div>
+  <p class="note">Required clear width follows the IBC continental-seating rule: 12 in up to 14 seats with aisles at both ends (7 with one end), plus 0.3 in per extra seat (0.6 in with one end), up to 22 in. Confirm against your jurisdiction's code and your chair maker's data.</p>
+</section>
+
+<style>
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.tabs .btn[aria-selected=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+pre{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;font-size:13px;line-height:1.45;max-height:460px;margin:0}
+.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+</style>
+<section class="band" style="padding-top:0">
+  <h2>Export</h2>
+  <div class="bar">
+    <div class="tabs" role="tablist" id="tabs">
+      <button class="btn" role="tab" data-t="py" aria-selected="true" type="button">Python generator</button>
+      <button class="btn" role="tab" data-t="rhino" aria-selected="false" type="button">Rhino points</button>
+      <button class="btn" role="tab" data-t="csv" aria-selected="false" type="button">CSV</button>
+    </div>
+    <button class="btn pri" id="copy" type="button">Copy</button><span id="copied" class="note" style="margin:0"></span>
+  </div>
+  <pre><code id="out"></code></pre>
+  <p class="note">The Python generator is the same algorithm as this page with your current values filled in. It is plain Python 3 and runs in Rhino 8's script editor, GhPython or a terminal. Coordinates are in inches with the focal point at the origin. Y runs away from the stage and Z is the floor elevation at each seat.</p>
+</section>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const KEYS=['mode','rows','d0','spacing','angle','coff','width','seatW','chair','sections','aisle','side','stagger','eye','stageH','C','inc'];
+const PRESETS={
+  'Proscenium fan':{mode:'curved',rows:16,d0:12,spacing:36,angle:64,coff:30,width:50,seatW:21,chair:20,sections:3,aisle:48,side:true,stagger:true,eye:44,stageH:36,C:4,inc:0.5},
+  'Thrust bank':{mode:'straight',rows:9,d0:6,spacing:36,angle:60,coff:20,width:36,seatW:20,chair:19,sections:2,aisle:48,side:true,stagger:true,eye:44,stageH:6,C:4.5,inc:1},
+  'Black box risers':{mode:'straight',rows:6,d0:5,spacing:42,angle:60,coff:20,width:28,seatW:20,chair:18,sections:1,aisle:36,side:true,stagger:false,eye:44,stageH:0,C:5,inc:4}
+};
+let P={...PRESETS['Proscenium fan']};
+try{const s=JSON.parse(localStorage.getItem('seatbank.v1')||'null');if(s)P={...P,...s}}catch(e){}
+
+$('presets').innerHTML=Object.keys(PRESETS).map(k=>`<button type="button" class="btn" data-p="${k}">${k}</button>`).join('');
+$('presets').addEventListener('click',e=>{const k=e.target.dataset.p;if(k){P={...PRESETS[k]};fill();run()}});
+
+function fill(){for(const k of KEYS){const el=$(k);if(el.type==='checkbox')el.checked=!!P[k];else el.value=P[k]}}
+function read(){for(const k of KEYS){const el=$(k);if(el.type==='checkbox')P[k]=el.checked;else if(el.tagName==='SELECT')P[k]=el.value;else{const v=parseFloat(el.value);if(!isNaN(v))P[k]=v}}
+  P.rows=Math.max(1,Math.min(60,Math.round(P.rows)));P.sections=Math.max(1,Math.min(8,Math.round(P.sections)));
+  try{localStorage.setItem('seatbank.v1',JSON.stringify(P))}catch(e){}}
+
+const ceilTo=(v,inc)=>Math.ceil(v/inc-1e-9)*inc;
+const fi=v=>{const s=v<0?'-':'';v=Math.abs(v);let f=Math.floor(v/12),i=Math.round((v-f*12)*4)/4;if(i>=12){f++;i=0}return `${s}${f}′-${i}″`};
+const inch=v=>`${Math.round(v*100)/100}″`;
+const rowName=i=>{let s='';i++;while(i>0){const m=(i-1)%26;s=String.fromCharCode(65+m)+s;i=Math.floor((i-1)/26)}return s};
+const reqClear=(n,both)=>both?(n<=14?12:Math.min(22,12+0.3*(n-14))):(n<=7?12:Math.min(22,12+0.6*(n-7)));
+
+function compute(p){
+  const d0=p.d0*12,coff=p.coff*12,curved=p.mode==='curved',th=p.angle*Math.PI/180;
+  const rows=[],seats=[];let R=p.eye-p.stageH,R0=R,F=0,par0=[];
+  for(let i=0;i<p.rows;i++){
+    const D=d0+i*p.spacing;
+    if(i>0){const Dp=rows[i-1].D;const target=D/Dp*(rows[i-1].R+p.C);F=ceilTo(target-R0,p.inc);R=R0+F}
+    const r=D+coff,L=curved?r*th:p.width*12;
+    const sideA=p.side?p.aisle:0,S=p.sections;
+    const sec=(L-2*sideA-(S-1)*p.aisle)/S;
+    let start=-L/2+sideA,cnt=[],n0;
+    for(let k=0;k<S;k++){
+      let n=Math.max(0,Math.floor(sec/p.seatW+1e-9));
+      if(i===0)par0[k]=n%2;
+      if(p.stagger&&n>0&&n%2!==(par0[k]+i)%2)n--;
+      cnt.push(n);
+      const c=start+k*(sec+p.aisle)+sec/2;
+      for(let j=0;j<n;j++){
+        const u=c+(j-(n-1)/2)*p.seatW;let x,y,rot;
+        if(curved){const ph=u/r;x=r*Math.sin(ph);y=-coff+r*Math.cos(ph);rot=-ph*180/Math.PI}else{x=u;y=D;rot=0}
+        seats.push({row:i,sec:k,x,y,z:F,rot})}
+    }
+    rows.push({i,D,R,F,L,cnt,n:cnt.reduce((a,b)=>a+b,0)});
+  }
+  rows.forEach((w,i)=>{w.riser=i?w.F-rows[i-1].F:0;w.Cact=i<rows.length-1?(rows[i+1].R*w.D/rows[i+1].D-w.R):null;
+    const big=Math.max(...w.cnt),both=p.side||p.sections===1?p.side:false;
+    // ends: inner sections always have aisles both sides; edge sections need side aisles
+    let worst=0;w.cnt.forEach((n,k)=>{const b=(k>0&&k<p.sections-1)||p.side;const need=reqClear(n,b);if(need>worst)worst=need});
+    w.big=big;w.clear=p.spacing-p.chair;w.req=worst});
+  return {rows,seats};
+}
+
+const NS='http://www.w3.org/2000/svg';
+function drawPlan(p,res){
+  const s=$('planSvg');const xs=res.seats.map(a=>a.x),ys=res.seats.map(a=>a.y);
+  const maxX=Math.max(120,...xs.map(Math.abs))+40,maxY=Math.max(240,...ys)+40,stageD=Math.max(120,maxY*0.18);
+  const minY=-stageD-20,W=maxX*2,H=maxY-minY,fs=Math.max(W,H)/55;
+  const sw=p.seatW*0.82,sd=Math.min(p.spacing*0.55,22);
+  let g=`<rect x="${-maxX}" y="${-stageD}" width="${W}" height="${stageD}" fill="var(--stage)"/>`+
+    `<text x="0" y="${-stageD/2}" fill="#fff" font-size="${fs*1.6}" text-anchor="middle" dominant-baseline="middle" font-family="Barlow Condensed,sans-serif" letter-spacing="2">STAGE</text>`+
+    `<circle cx="0" cy="0" r="${fs*0.45}" fill="var(--seat)" stroke="var(--panel)" stroke-width="${fs*0.15}"/>`;
+  g+=res.seats.map(a=>`<rect x="${-sw/2}" y="0" width="${sw}" height="${sd}" rx="${sw*0.18}" fill="var(--seat)" transform="translate(${a.x.toFixed(1)} ${a.y.toFixed(1)}) rotate(${a.rot.toFixed(2)})"/>`).join('');
+  const step=Math.max(1,Math.ceil(res.rows.length/30));
+  g+=res.rows.filter((r,i)=>i%step===0||i===res.rows.length-1).map(r=>{
+    const row=res.seats.filter(a=>a.row===r.i);if(!row.length)return '';const a=row[0];
+    const dx=p.mode==='curved'?Math.cos(a.rot*Math.PI/180):1,dy=p.mode==='curved'?Math.sin(a.rot*Math.PI/180):0;
+    return `<text x="${(a.x-dx*(sw+fs)).toFixed(1)}" y="${(a.y+sd/2-dy*(sw+fs)).toFixed(1)}" font-size="${fs}" fill="var(--mute)" text-anchor="middle" dominant-baseline="middle">${rowName(r.i)}</text>`}).join('');
+  s.setAttribute('viewBox',`${-maxX} ${minY} ${W} ${H}`);s.innerHTML=g;
+}
+
+function drawSec(p,res){
+  const s=$('secSvg'),Wp=s.clientWidth||800,Hp=s.clientHeight||260;
+  const rs=res.rows,last=rs[rs.length-1],x0=-Math.max(72,p.d0*12*0.35),x1=last.D+p.spacing;
+  const top=Math.max(last.F+p.eye,p.stageH)+18,bot=-10;
+  const pad=28,sx=(Wp-2*pad)/(x1-x0),sy=(Hp-2*pad)/(top-bot),k=Math.min(sx,sy*3);
+  const X=v=>pad+(v-x0)*sx,Y=v=>Hp-pad-(v-bot)*sy;
+  let floor=`M${X(x0)} ${Y(p.stageH)}L${X(0)} ${Y(p.stageH)}L${X(0)} ${Y(0)}`;
+  rs.forEach(r=>{floor+=`L${X(r.D-p.spacing/2)} ${Y(r.F)}L${X(r.D+p.spacing/2)} ${Y(r.F)}`});
+  floor+=`L${X(x1)} ${Y(last.F)}L${X(x1)} ${Y(bot)}L${X(x0)} ${Y(bot)}Z`;
+  let g=`<path d="${floor}" fill="light-dark(#e7e1d8,#2a2628)" stroke="var(--ink)" stroke-width="1"/>`;
+  g+=`<rect x="${X(x0)}" y="${Y(p.stageH)}" width="${X(0)-X(x0)}" height="${Y(bot)-Y(p.stageH)}" fill="var(--stage)"/>`;
+  g+=rs.map(r=>`<line x1="${X(r.D)}" y1="${Y(r.F+p.eye)}" x2="${X(0)}" y2="${Y(p.stageH)}" stroke="var(--seat)" stroke-width="1" opacity=".45"/>`).join('');
+  g+=rs.map(r=>`<circle cx="${X(r.D)}" cy="${Y(r.F+p.eye)}" r="3" fill="var(--seat)"/>`).join('');
+  g+=`<circle cx="${X(0)}" cy="${Y(p.stageH)}" r="4.5" fill="var(--panel)" stroke="var(--seat)" stroke-width="2"/>`;
+  const lab=Wp>520;
+  g+=`<text x="${X(0)+8}" y="${Y(p.stageH)-8}" font-size="13" fill="var(--ink)">Focal point</text>`;
+  if(lab)g+=`<text x="${X(last.D)}" y="${Y(last.F+p.eye)-10}" font-size="13" fill="var(--ink)" text-anchor="end">Row ${rowName(last.i)} eye +${fi(last.F+p.eye)}</text>`;
+  g+=`<text x="${pad}" y="${Hp-8}" font-size="12" fill="var(--mute)">Vertical scale ×${(sy/sx).toFixed(1)}</text>`;
+  s.setAttribute('viewBox',`0 0 ${Wp} ${Hp}`);s.innerHTML=g;
+}
+
+let tab='py',outs={};
+function exports(p,res){
+  outs.csv='row,seat,section,x_in,y_in,z_in,rotation_deg\n'+res.seats.map((a,i,arr)=>{const n=arr.slice(0,i).filter(b=>b.row===a.row).length+1;return `${rowName(a.row)},${n},${a.sec+1},${a.x.toFixed(2)},${a.y.toFixed(2)},${a.z.toFixed(2)},${a.rot.toFixed(3)}`}).join('\n');
+  outs.rhino='# Rhino 8 script editor (Python 3). Points at seat centres, floor level, inches.\nimport rhinoscriptsyntax as rs\nseats = [\n'+res.seats.map(a=>`    ("${rowName(a.row)}", ${a.x.toFixed(2)}, ${a.y.toFixed(2)}, ${a.z.toFixed(2)}),`).join('\n')+'\n]\nrs.EnableRedraw(False)\nfor row, x, y, z in seats:\n    rs.AddPoint((x, y, z))\nrs.EnableRedraw(True)\nprint(len(seats), "seats")\n';
+  const pv=k=>typeof P[k]==='boolean'?(P[k]?'True':'False'):typeof P[k]==='string'?`"${P[k]}"`:P[k];
+  outs.py=`"""Parametric theatre seating bank. Units: inches (ft where noted).
+Focal point = centre stage, front edge, at origin. +Y away from stage, Z = floor elevation."""
+import math
+
+P = dict(
+    mode=${pv('mode')},        # "curved" or "straight"
+    rows=${pv('rows')},
+    d0_ft=${pv('d0')},          # first row to focal point
+    spacing=${pv('spacing')},       # back-to-back row spacing
+    angle_deg=${pv('angle')},     # curved: included angle of the bank
+    coff_ft=${pv('coff')},        # curved: centre of curvature behind focal point
+    width_ft=${pv('width')},       # straight: bank width
+    seat_w=${pv('seatW')},        # seat width, centre to centre
+    sections=${pv('sections')},
+    aisle=${pv('aisle')},
+    side_aisles=${pv('side')},
+    stagger=${pv('stagger')},
+    eye=${pv('eye')},           # seated eye height above floor
+    stage_h=${pv('stageH')},       # focal point height above row A floor
+    C=${pv('C')},             # sightline clearance (C-value)
+    inc=${pv('inc')},           # riser rounding increment (rounded up)
+)
+
+def ceil_to(v, inc):
+    return math.ceil(v / inc - 1e-9) * inc
+
+def generate(p):
+    d0, coff = p["d0_ft"] * 12, p["coff_ft"] * 12
+    curved, th = p["mode"] == "curved", math.radians(p["angle_deg"])
+    R0 = p["eye"] - p["stage_h"]          # eye height above focal point, row A
+    rows, seats, par0 = [], [], {}
+    for i in range(p["rows"]):
+        D = d0 + i * p["spacing"]
+        if i == 0:
+            F, R = 0.0, R0
+        else:
+            prev = rows[-1]
+            target = D / prev["D"] * (prev["R"] + p["C"])   # R(n+1) = D(n+1)/D(n) * (R(n) + C)
+            F = ceil_to(target - R0, p["inc"])
+            R = R0 + F
+        r = D + coff
+        L = r * th if curved else p["width_ft"] * 12
+        side = p["aisle"] if p["side_aisles"] else 0
+        S = p["sections"]
+        sec = (L - 2 * side - (S - 1) * p["aisle"]) / S
+        start = -L / 2 + side
+        counts = []
+        for k in range(S):
+            n = max(0, int(math.floor(sec / p["seat_w"] + 1e-9)))
+            if i == 0:
+                par0[k] = n % 2
+            if p["stagger"] and n > 0 and n % 2 != (par0[k] + i) % 2:
+                n -= 1                     # shift half a seat on alternate rows
+            counts.append(n)
+            c = start + k * (sec + p["aisle"]) + sec / 2
+            for j in range(n):
+                u = c + (j - (n - 1) / 2) * p["seat_w"]
+                if curved:
+                    ph = u / r
+                    x, y, rot = r * math.sin(ph), -coff + r * math.cos(ph), -math.degrees(ph)
+                else:
+                    x, y, rot = u, D, 0.0
+                seats.append(dict(row=i, section=k + 1, seat=j + 1, x=x, y=y, z=F, rot=rot))
+        rows.append(dict(i=i, D=D, R=R, F=F, counts=counts))
+    return rows, seats
+
+def row_name(i):
+    s, i = "", i + 1
+    while i > 0:
+        i, m = divmod(i - 1, 26)
+        s = chr(65 + m) + s
+    return s
+
+if __name__ == "__main__":
+    rows, seats = generate(P)
+    for r in rows:
+        print(f"{row_name(r['i']):>3}  D={r['D']/12:6.2f} ft  floor={r['F']:6.2f} in  seats={sum(r['counts'])}")
+    print("total seats:", len(seats))
+    # In Rhino / GhPython:  import Rhino.Geometry as rg;  pts = [rg.Point3d(s["x"], s["y"], s["z"]) for s in seats]
+`;
+  showOut();
+}
+function showOut(){$('out').textContent=outs[tab]||'';document.querySelectorAll('#tabs .btn').forEach(b=>b.setAttribute('aria-selected',b.dataset.t===tab))}
+$('tabs').addEventListener('click',e=>{const t=e.target.dataset.t;if(t){tab=t;showOut()}});
+$('copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(outs[tab]);$('copied').textContent='Copied'}catch(e){$('copied').textContent='Select the text below and copy it'}setTimeout(()=>$('copied').textContent='',2200)});
+
+let res;
+function run(){
+  read();const p=P;
+  $('wAngle').style.display=$('wCoff').style.display=p.mode==='curved'?'':'none';$('wWidth').style.display=p.mode==='curved'?'none':'';
+  res=compute(p);const rs=res.rows,last=rs[rs.length-1];
+  $('stats').innerHTML=[[res.seats.length,'seats'],[rs.length,'rows'],[fi(last.F),'top row floor'],[`${(last.D/12).toFixed(1)}′`,'farthest row']].map(([v,l])=>`<div class="stat"><b>${v}</b><span>${l}</span></div>`).join('');
+  $('tbody').innerHTML=rs.map(r=>{const cl=r.clear<r.req-1e-6;return `<tr><td>${rowName(r.i)}</td><td>${fi(r.D)}</td><td>${fi(r.F)}</td><td>${r.i?inch(r.riser):'–'}</td><td>${r.n}</td><td>${r.big}</td><td>${r.Cact==null?'–':inch(Math.round(r.Cact*100)/100)}</td><td class="${cl?'bad':''}">${inch(r.clear)} / ${inch(Math.round(r.req*10)/10)}</td></tr>`}).join('');
+  const w=[];
+  if(rs.some(r=>r.clear<r.req-1e-6))w.push('Some rows are too long for the clear width between rows. Add an aisle or space the rows further apart.');
+  if(rs.some(r=>r.riser>7.0001))w.push('Some risers are over 7 in, so the aisles need intermediate steps (IBC aisle-stair risers are 4–7 in).');
+  if(rs.some(r=>r.n===0))w.push('Some rows have no seats. The sections are narrower than one seat.');
+  if(p.stageH>p.eye)w.push('The stage is above row A eye level, so the front rows look up at the stage.');
+  $('warn').textContent=w.join(' ');
+  drawPlan(p,res);drawSec(p,res);exports(p,res);
+}
+fill();
+$('ctl').addEventListener('input',run);$('ctl').addEventListener('submit',e=>e.preventDefault());
+const ro=new ResizeObserver(()=>res&&drawSec(P,res));ro.observe($('secSvg'));
+run();
+}
+</script>
+</body>
+</html>
